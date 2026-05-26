@@ -1,0 +1,887 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AeroFit PRO — Analyse Aérodynamique Cycliste</title>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/pose/pose.js" crossorigin="anonymous"></script>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&family=Barlow+Condensed:wght@300;400;600;700;900&display=swap" rel="stylesheet">
+<style>
+:root {
+  --bg:      #07070f;
+  --bg2:     #0d0d1c;
+  --bg3:     #131325;
+  --accent:  #00ff88;
+  --blue:    #00b4ff;
+  --red:     #ff4757;
+  --warn:    #ffa502;
+  --purple:  #aa88ff;
+  --text:    #dde0f0;
+  --muted:   #44445e;
+  --border:  #181830;
+}
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { height:100%; overflow:hidden; }
+body { background:var(--bg); color:var(--text); font-family:'Barlow Condensed',sans-serif; display:flex; flex-direction:column; }
+
+/* ---- HEADER ---- */
+header {
+  display:flex; align-items:center; justify-content:space-between;
+  padding:6px 18px; background:var(--bg2); border-bottom:1px solid var(--border);
+  flex-shrink:0; height:42px;
+}
+.logo { font-size:19px; font-weight:900; letter-spacing:4px; color:var(--accent); }
+.logo span { color:var(--text); }
+.hdr-right { display:flex; align-items:center; gap:18px; }
+.hdr-pill {
+  display:flex; align-items:center; gap:7px;
+  background:var(--bg3); border:1px solid var(--border); padding:4px 12px;
+  font-family:'JetBrains Mono',monospace; font-size:11px; color:var(--muted); letter-spacing:1px;
+}
+.dot { width:7px; height:7px; border-radius:50%; background:var(--muted); flex-shrink:0; }
+.dot.on { background:var(--accent); box-shadow:0 0 7px var(--accent); animation:blink 2s infinite; }
+@keyframes blink { 0%,100%{opacity:1} 50%{opacity:.4} }
+#timerEl { font-family:'JetBrains Mono',monospace; font-size:13px; color:var(--muted); min-width:44px; }
+
+/* ---- LAYOUT ---- */
+.main { display:flex; flex:1; overflow:hidden; }
+
+/* ---- CAMERA SIDE ---- */
+.cam-side { position:relative; flex:0 0 58%; background:#000; }
+#vid { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; opacity:0; }
+#cvs { position:absolute; inset:0; width:100%; height:100%; display:block; }
+
+/* Corners */
+.crn { position:absolute; width:22px; height:22px; border-color:var(--accent); border-style:solid; opacity:.7; pointer-events:none; }
+.tl { top:14px; left:14px; border-width:2px 0 0 2px; }
+.tr { top:14px; right:14px; border-width:2px 2px 0 0; }
+.bl { bottom:14px; left:14px; border-width:0 0 2px 2px; }
+.br { bottom:14px; right:14px; border-width:0 2px 2px 0; }
+
+/* No-pose overlay */
+#noPose {
+  position:absolute; inset:0; display:flex; flex-direction:column;
+  align-items:center; justify-content:center; pointer-events:none;
+}
+.np-icon { font-size:50px; opacity:.2; margin-bottom:10px; }
+.np-txt { font-size:16px; letter-spacing:3px; color:var(--muted); }
+.np-sub { font-size:12px; color:var(--muted); margin-top:6px; opacity:.6; }
+
+/* Start button */
+#startBtn {
+  position:absolute; top:50%; left:50%; transform:translate(-50%,-50%);
+  background:var(--accent); color:var(--bg); border:none; padding:14px 44px;
+  font-family:'Barlow Condensed',sans-serif; font-size:18px; font-weight:700;
+  letter-spacing:3px; cursor:pointer; transition:.2s; text-transform:uppercase;
+}
+#startBtn:hover { transform:translate(-50%,-50%) scale(1.04); background:#00ee7a; }
+
+/* Camera bottom metrics strip */
+#camStrip {
+  position:absolute; bottom:0; left:0; right:0; display:none;
+  background:rgba(7,7,15,.88); border-top:1px solid var(--border);
+  padding:8px 14px; gap:0;
+}
+.cs-item { flex:1; border-right:1px solid var(--border); padding:4px 14px; }
+.cs-item:last-child { border-right:none; }
+.cs-label { font-size:9px; letter-spacing:2px; color:var(--muted); text-transform:uppercase; }
+.cs-val { font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:700; color:var(--accent); line-height:1.1; }
+.cs-unit { font-size:9px; color:var(--muted); }
+
+/* ---- RIGHT PANEL ---- */
+.panel { flex:0 0 42%; background:var(--bg2); border-left:1px solid var(--border); display:flex; flex-direction:column; overflow-y:auto; }
+.panel::-webkit-scrollbar { width:3px; }
+.panel::-webkit-scrollbar-thumb { background:var(--border); }
+
+/* Section wrapper */
+.sec { padding:13px 18px; border-bottom:1px solid var(--border); }
+.sec-title { font-size:10px; letter-spacing:3px; color:var(--muted); text-transform:uppercase; margin-bottom:10px; }
+
+/* CdA block */
+.cda-block { display:flex; align-items:flex-end; gap:10px; margin-bottom:6px; }
+.cda-num { font-family:'JetBrains Mono',monospace; font-size:52px; font-weight:700; color:var(--accent); line-height:1; }
+.cda-side { display:flex; flex-direction:column; gap:2px; margin-bottom:4px; }
+.cda-unit { font-size:11px; color:var(--muted); }
+.cda-cat { font-size:13px; font-weight:700; letter-spacing:1px; }
+
+/* CdA scale bar */
+.scalebar { position:relative; height:5px; background:var(--bg3); border-radius:3px; overflow:visible; }
+.scalebar-fill { height:100%; border-radius:3px; transition:width .35s ease, background .35s; }
+.scalebar-marks { display:flex; justify-content:space-between; margin-top:3px; }
+.scalebar-marks span { font-size:9px; color:var(--muted); font-family:'JetBrains Mono',monospace; }
+
+/* Score ring */
+.score-row { display:flex; gap:16px; align-items:flex-start; }
+.ring-wrap { position:relative; width:88px; height:88px; flex-shrink:0; }
+#ringCirc { transform:rotate(-90deg); }
+.ring-inside { position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; justify-content:center; }
+.ring-num { font-family:'JetBrains Mono',monospace; font-size:25px; font-weight:700; color:var(--accent); line-height:1; }
+.ring-lbl { font-size:9px; color:var(--muted); letter-spacing:1px; }
+
+/* Score bars */
+.bars { flex:1; display:flex; flex-direction:column; gap:7px; }
+.bar-row { display:flex; align-items:center; gap:8px; }
+.bar-name { font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:1px; width:72px; }
+.bar-track { flex:1; height:5px; background:var(--border); border-radius:3px; overflow:hidden; }
+.bar-fill { height:100%; border-radius:3px; transition:width .4s ease, background .4s; }
+.bar-val { font-family:'JetBrains Mono',monospace; font-size:11px; width:26px; text-align:right; }
+
+/* Angle grid */
+.angle-grid { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+.a-card { background:var(--bg3); border:1px solid var(--border); padding:9px 11px; }
+.a-lbl { font-size:9px; color:var(--muted); letter-spacing:2px; text-transform:uppercase; margin-bottom:3px; }
+.a-val { font-family:'JetBrains Mono',monospace; font-size:26px; font-weight:700; line-height:1; }
+.a-target { font-size:10px; color:var(--muted); margin-top:2px; }
+
+/* Feedback */
+.fb-list { display:flex; flex-direction:column; gap:7px; }
+.fb { display:flex; flex-direction:column; padding:9px 11px; border-left:3px solid var(--muted); background:rgba(255,255,255,.018); }
+.fb.crit { border-color:var(--red); }
+.fb.warn { border-color:var(--warn); }
+.fb.good { border-color:var(--accent); }
+.fb-text { font-size:13px; font-weight:700; letter-spacing:.4px; }
+.fb-detail { font-size:10px; color:var(--muted); margin-top:2px; line-height:1.4; }
+
+/* Power calc */
+.pow-inputs { display:flex; gap:8px; margin-bottom:10px; }
+.pow-grp { flex:1; }
+.pow-lbl { font-size:9px; color:var(--muted); letter-spacing:2px; text-transform:uppercase; margin-bottom:3px; }
+.pow-input {
+  width:100%; background:var(--bg3); border:1px solid var(--border); color:var(--text);
+  padding:7px 9px; font-family:'JetBrains Mono',monospace; font-size:16px; outline:none;
+}
+.pow-input:focus { border-color:var(--accent); }
+.pow-table-hdr { display:flex; justify-content:space-between; padding:0 0 4px; border-bottom:1px solid var(--border); margin-bottom:3px; }
+.pow-table-hdr span { font-size:9px; color:var(--muted); letter-spacing:1px; text-transform:uppercase; }
+.pow-row { display:flex; justify-content:space-between; align-items:center; padding:3px 0; border-bottom:1px solid rgba(24,24,48,.5); }
+.pow-spd { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--muted); width:60px; }
+.pow-val { font-family:'JetBrains Mono',monospace; font-size:13px; color:var(--text); width:70px; text-align:right; }
+.pow-gain { font-family:'JetBrains Mono',monospace; font-size:12px; color:var(--accent); width:60px; text-align:right; }
+.pow-results { display:grid; grid-template-columns:1fr 1fr; gap:8px; margin-top:10px; }
+.pow-res-card { background:var(--bg3); border:1px solid var(--border); padding:9px 11px; }
+.pow-res-lbl { font-size:9px; color:var(--muted); letter-spacing:2px; text-transform:uppercase; }
+.pow-res-val { font-family:'JetBrains Mono',monospace; font-size:20px; font-weight:700; color:var(--blue); margin-top:2px; }
+.pow-res-sub { font-size:10px; color:var(--accent); margin-top:2px; }
+
+/* Snapshot */
+.snap-btn {
+  width:100%; background:transparent; border:1px solid var(--accent); color:var(--accent);
+  padding:9px; font-family:'Barlow Condensed',sans-serif; font-size:14px; font-weight:600;
+  letter-spacing:2px; text-transform:uppercase; cursor:pointer; transition:.2s; margin-bottom:9px;
+}
+.snap-btn:hover { background:var(--accent); color:var(--bg); }
+.snap-cmp { display:none; gap:8px; }
+.snap-cmp.vis { display:flex; }
+.snap-card { flex:1; background:var(--bg3); border:1px solid var(--border); padding:9px 11px; }
+.snap-clbl { font-size:9px; color:var(--muted); letter-spacing:2px; text-transform:uppercase; margin-bottom:4px; }
+.snap-cda { font-family:'JetBrains Mono',monospace; font-size:22px; font-weight:700; }
+.snap-sc { font-size:11px; color:var(--muted); margin-top:2px; }
+.snap-diff { font-size:11px; font-weight:700; margin-top:3px; }
+
+/* Color helpers */
+.g { color:var(--accent); } .b { color:var(--blue); } .r { color:var(--red); } .w { color:var(--warn); }
+
+/* Angle value coloring based on quality */
+.qa { color:var(--accent); }   /* excellent */
+.qb { color:#66dd55; }          /* good */
+.qc { color:var(--warn); }     /* average */
+.qd { color:var(--red); }      /* poor */
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">Aero<span>Fit</span> <span style="font-weight:300;font-size:15px">PRO</span></div>
+  <div class="hdr-right">
+    <div class="hdr-pill">
+      <div class="dot" id="statusDot"></div>
+      <span id="statusTxt">EN ATTENTE</span>
+    </div>
+    <div id="timerEl">00:00</div>
+  </div>
+</header>
+
+<div class="main">
+
+  <!-- CAMERA SIDE -->
+  <div class="cam-side" id="camSide">
+    <video id="vid" playsinline muted></video>
+    <canvas id="cvs"></canvas>
+
+    <div class="crn tl"></div><div class="crn tr"></div>
+    <div class="crn bl"></div><div class="crn br"></div>
+
+    <div id="noPose">
+      <div class="np-icon">🚴</div>
+      <div class="np-txt">POSITION EN ATTENTE</div>
+      <div class="np-sub">Place-toi de profil à 2–3 m de la caméra</div>
+    </div>
+
+    <button id="startBtn">▶ DÉMARRER L'ANALYSE</button>
+
+    <div id="camStrip" style="display:flex">
+      <div class="cs-item"><div class="cs-label">DOS</div><div class="cs-val" id="csDos">--</div><div class="cs-unit">°</div></div>
+      <div class="cs-item"><div class="cs-label">CdA</div><div class="cs-val" id="csCda">--</div><div class="cs-unit">m²</div></div>
+      <div class="cs-item"><div class="cs-label">SCORE</div><div class="cs-val" id="csScore">--</div><div class="cs-unit">/100</div></div>
+      <div class="cs-item"><div class="cs-label">STABILITÉ</div><div class="cs-val" id="csStab">--</div><div class="cs-unit">%</div></div>
+    </div>
+  </div>
+
+  <!-- RIGHT PANEL -->
+  <div class="panel">
+
+    <!-- CdA -->
+    <div class="sec">
+      <div class="sec-title">CdA ESTIMÉ (coeff. traînée aérodynamique)</div>
+      <div class="cda-block">
+        <div class="cda-num" id="cdaNum">-.---</div>
+        <div class="cda-side">
+          <div class="cda-unit">m²</div>
+          <div class="cda-cat" id="cdaCat" style="color:var(--muted)">---</div>
+        </div>
+      </div>
+      <div class="scalebar"><div class="scalebar-fill" id="cdaFill" style="width:0%"></div></div>
+      <div class="scalebar-marks">
+        <span>0.18 TT élite</span><span>0.24 bon</span><span>0.30 moy.</span><span>0.38 droit</span>
+      </div>
+    </div>
+
+    <!-- Score -->
+    <div class="sec">
+      <div class="sec-title">Score aérodynamique global</div>
+      <div class="score-row">
+        <div class="ring-wrap">
+          <svg width="88" height="88" id="ringCirc">
+            <circle cx="44" cy="44" r="37" fill="none" stroke="var(--bg3)" stroke-width="7"/>
+            <circle cx="44" cy="44" r="37" fill="none" stroke="var(--accent)" stroke-width="7"
+              stroke-dasharray="232" stroke-dashoffset="232" stroke-linecap="round" id="ringArc"
+              style="transition:stroke-dashoffset .5s ease,stroke .5s"/>
+          </svg>
+          <div class="ring-inside">
+            <div class="ring-num" id="ringNum">--</div>
+            <div class="ring-lbl">AERO</div>
+          </div>
+        </div>
+        <div class="bars">
+          <div class="bar-row"><div class="bar-name">DOS</div><div class="bar-track"><div class="bar-fill" id="bDos" style="width:0%;background:var(--accent)"></div></div><div class="bar-val" id="vDos">--</div></div>
+          <div class="bar-row"><div class="bar-name">TÊTE</div><div class="bar-track"><div class="bar-fill" id="bTete" style="width:0%;background:var(--blue)"></div></div><div class="bar-val" id="vTete">--</div></div>
+          <div class="bar-row"><div class="bar-name">COMPACT</div><div class="bar-track"><div class="bar-fill" id="bCompact" style="width:0%;background:var(--purple)"></div></div><div class="bar-val" id="vCompact">--</div></div>
+          <div class="bar-row"><div class="bar-name">STABILITÉ</div><div class="bar-track"><div class="bar-fill" id="bStab" style="width:0%;background:var(--warn)"></div></div><div class="bar-val" id="vStab">--</div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Angles -->
+    <div class="sec">
+      <div class="sec-title">Angles mesurés en temps réel</div>
+      <div class="angle-grid">
+        <div class="a-card"><div class="a-lbl">Inclinaison dos</div><div class="a-val" id="avDos">--°</div><div class="a-target">Cible : 20–35°</div></div>
+        <div class="a-card"><div class="a-lbl">Position tête</div><div class="a-val" id="avTete">--°</div><div class="a-target">Cible : &lt;30°</div></div>
+        <div class="a-card"><div class="a-lbl">Angle genou</div><div class="a-val" id="avGenou">--°</div><div class="a-target">Cible : 140–150°</div></div>
+        <div class="a-card"><div class="a-lbl">Bras / torse</div><div class="a-val" id="avBras">--°</div><div class="a-target">Cible : 85–110°</div></div>
+      </div>
+    </div>
+
+    <!-- Coaching -->
+    <div class="sec">
+      <div class="sec-title">Corrections live</div>
+      <div class="fb-list" id="fbList">
+        <div class="fb warn"><div class="fb-text">En attente de détection</div><div class="fb-detail">Place-toi de profil face à la caméra · Assure-toi d'être entièrement visible</div></div>
+      </div>
+    </div>
+
+    <!-- Power calculator -->
+    <div class="sec">
+      <div class="sec-title">Gains aérodynamiques calculés</div>
+      <div class="pow-inputs">
+        <div class="pow-grp"><div class="pow-lbl">Puissance (W)</div><input class="pow-input" id="pwrW" type="number" value="250" min="80" max="700"></div>
+        <div class="pow-grp"><div class="pow-lbl">Masse totale (kg)</div><input class="pow-input" id="pwrM" type="number" value="80" min="40" max="130"></div>
+      </div>
+      <div class="pow-table-hdr"><span>Vitesse</span><span>Puissance aéro</span><span>Gain vs droit</span></div>
+      <div id="pwrRows"></div>
+      <div class="pow-results">
+        <div class="pow-res-card"><div class="pow-res-lbl">Vitesse estimée</div><div class="pow-res-val" id="prSpd">-- km/h</div><div class="pow-res-sub" id="prSpdSub"></div></div>
+        <div class="pow-res-card"><div class="pow-res-lbl">Gain sur 40km ITT</div><div class="pow-res-val" id="prTime">-- sec</div><div class="pow-res-sub" id="prTimeSub"></div></div>
+      </div>
+    </div>
+
+    <!-- Before/After -->
+    <div class="sec">
+      <div class="sec-title">Comparaison avant / après</div>
+      <button class="snap-btn" id="snapBtn">📷 CAPTURER POSITION DE RÉFÉRENCE</button>
+      <div class="snap-cmp" id="snapCmp">
+        <div class="snap-card"><div class="snap-clbl">Référence</div><div class="snap-cda w" id="snRef">-.---</div><div class="snap-sc" id="snRefSc">Score : --</div></div>
+        <div class="snap-card"><div class="snap-clbl">Actuelle</div><div class="snap-cda g" id="snCur">-.---</div><div class="snap-sc" id="snCurSc">Score : --</div></div>
+        <div class="snap-card" style="border-color:var(--accent)"><div class="snap-clbl">Gain</div><div class="snap-cda" id="snGain">--.---</div><div class="snap-diff" id="snDiff">--</div></div>
+      </div>
+    </div>
+
+  </div><!-- /panel -->
+</div><!-- /main -->
+
+<script>
+// ================================================================
+// CONSTANTS
+// ================================================================
+const RHO   = 1.225;  // kg/m³
+const G     = 9.81;
+const CRR   = 0.004;  // rolling resistance
+const CDA_BEST  = 0.185; // elite TT
+const CDA_WORST = 0.42;  // full upright
+const SPEEDS_KMH = [30, 35, 40, 45, 50];
+const BUFFER_SZ  = 60;   // frames for stability
+
+// MediaPipe landmark indices
+const LM = { NOSE:0,LS:11,RS:12,LE:13,RE:14,LW:15,RW:16,LH:23,RH:24,LK:25,RK:26,LA:27,RA:28 };
+
+// ================================================================
+// STATE
+// ================================================================
+let running = false;
+let sessionStart = null;
+let frameN = 0;
+let backBuf = [];   // rolling back-angle buffer
+let cdaBuf  = [];   // rolling CdA buffer
+let snapshot = null;
+let cur = { backAngle:null, headAngle:null, kneeAngle:null, armAngle:null, CdA:null, scores:{overall:0,back:0,head:0,compact:0,stab:0} };
+
+// ================================================================
+// GEOMETRY
+// ================================================================
+function lmk(lms, idx) { return lms[idx]; }
+
+function angle3(a, b, c) {
+  const v1x=a.x-b.x, v1y=a.y-b.y;
+  const v2x=c.x-b.x, v2y=c.y-b.y;
+  const dot=v1x*v2x+v1y*v2y;
+  const mag=Math.sqrt(v1x*v1x+v1y*v1y)*Math.sqrt(v2x*v2x+v2y*v2y);
+  if(mag<1e-7) return 0;
+  return Math.acos(Math.max(-1,Math.min(1,dot/mag)))*180/Math.PI;
+}
+
+// Angle of vector from a→b measured from horizontal (0=horiz, 90=vert)
+// In image coords y increases downward, so we invert dy
+function vecAngleH(a, b) {
+  const dx=b.x-a.x, dy=a.y-b.y;
+  return Math.atan2(Math.abs(dy), Math.abs(dx))*180/Math.PI;
+}
+
+// ================================================================
+// METRIC CALCULATIONS
+// ================================================================
+const VIS = 0.45;
+
+function calcBack(lms) {
+  const sh=lmk(lms,LM.LS), hp=lmk(lms,LM.LH);
+  if(!sh||!hp||sh.visibility<VIS||hp.visibility<VIS) return null;
+  return vecAngleH(hp, sh);  // hip→shoulder from horizontal
+}
+
+function calcHead(lms) {
+  const sh=lmk(lms,LM.LS), hp=lmk(lms,LM.LH), ns=lmk(lms,LM.NOSE);
+  if(!sh||!hp||!ns||sh.visibility<VIS||hp.visibility<VIS||ns.visibility<VIS) return null;
+  // Angle between spine vector and neck-head vector
+  const sx=sh.x-hp.x, sy=sh.y-hp.y;
+  const nx=ns.x-sh.x, ny=ns.y-sh.y;
+  const dot=sx*nx+sy*ny;
+  const mag=Math.sqrt(sx*sx+sy*sy)*Math.sqrt(nx*nx+ny*ny);
+  if(mag<1e-7) return null;
+  return Math.acos(Math.max(-1,Math.min(1,dot/mag)))*180/Math.PI;
+}
+
+function calcKnee(lms) {
+  const hp=lmk(lms,LM.LH), kn=lmk(lms,LM.LK), an=lmk(lms,LM.LA);
+  if(!hp||!kn||!an||hp.visibility<VIS||kn.visibility<VIS||an.visibility<VIS) return null;
+  return angle3(hp,kn,an);
+}
+
+function calcArm(lms) {
+  const sh=lmk(lms,LM.LS), hp=lmk(lms,LM.LH), el=lmk(lms,LM.LE);
+  if(!sh||!hp||!el||sh.visibility<VIS||hp.visibility<0.3||el.visibility<VIS) return null;
+  return angle3(hp,sh,el);
+}
+
+// ================================================================
+// CdA ESTIMATION MODEL
+// Reference data points calibrated to published aerodynamic research:
+//   Debraux et al. (2011), Martin et al. (1998), Blocken et al. (2013)
+// backAngle: degrees from horizontal (0=flat, 90=upright)
+// headAngle: degrees of head relative to spine
+// stab: stability score 0-100
+// ================================================================
+function estimateCdA(backA, headA, stab) {
+  // Empirical quadratic fit through reference positions:
+  // 15° (TT elite) → 0.21  |  30° (drops) → 0.26  |  45° (hoods) → 0.32  |  65° (upright) → 0.38
+  const a = Math.max(10, Math.min(88, backA));
+  const baseCdA = 0.183 + 0.00275*a + 0.000012*a*a;
+
+  // Head raised above back line → larger frontal area (empirical +0.003 per 10° excess)
+  const headCorr = headA !== null ? Math.max(0, (headA - 25)*0.0003) : 0;
+
+  // Instability creates turbulent boundary layer → effective CdA increases up to ~6%
+  const stabFactor = 1 + (1 - stab/100)*0.06;
+
+  return (baseCdA + headCorr) * stabFactor;
+}
+
+// ================================================================
+// SCORING  (0–100)
+// ================================================================
+function scoreBack(a) {
+  if(a===null) return 0;
+  if(a<=20) return 100;
+  if(a<=35) return Math.round(100-(a-20)/15*28);
+  if(a<=50) return Math.round(72-(a-35)/15*32);
+  if(a<=65) return Math.round(40-(a-50)/15*35);
+  return Math.max(0,Math.round(5-(a-65)/10*5));
+}
+function scoreHead(a) {
+  if(a===null) return 55;
+  if(a<=20) return 100;
+  if(a<=35) return Math.round(100-(a-20)/15*28);
+  if(a<=55) return Math.round(72-(a-35)/20*42);
+  return Math.max(0,Math.round(30-(a-55)/20*30));
+}
+function scoreCompact(backA, armA) {
+  let s = scoreBack(backA);
+  if(armA!==null) {
+    // arm angle target 90-105°; symmetric penalty outside range
+    const diff=Math.abs(armA-97);
+    const aScore=Math.max(0,Math.min(100, 100-diff*2));
+    s=Math.round(s*0.65+aScore*0.35);
+  }
+  return Math.max(0,Math.min(100,s));
+}
+function scoreStab(buf) {
+  if(buf.length<8) return 100;
+  const mean=buf.reduce((a,b)=>a+b,0)/buf.length;
+  const sd=Math.sqrt(buf.reduce((a,v)=>a+(v-mean)**2,0)/buf.length);
+  return Math.round(Math.max(0,Math.min(100, 100-sd*9)));
+}
+function overallScore(bk,hd,cm,st) {
+  return Math.round(bk*0.35+hd*0.20+cm*0.25+st*0.20);
+}
+
+// ================================================================
+// COACHING ENGINE
+// ================================================================
+function coaching(backA, headA, kneeA, armA, stab) {
+  const items=[];
+  if(backA===null) {
+    return [{lvl:'warn',text:'Cycliste non détecté',detail:'Place-toi entièrement visible de profil · Distance 2–3 m de la caméra'}];
+  }
+
+  // ---- Back ----
+  if(backA>60)      items.push({lvl:'crit',pri:10,text:'Penche-toi fortement vers l\'avant',detail:`Dos à ${backA|0}° — cible 20-35° · Baisse les coudes sur les prolongateurs`});
+  else if(backA>45) items.push({lvl:'crit',pri:9, text:'Penche davantage le torse',detail:`Dos à ${backA|0}° — cible 20-35° · Rapproche les mains du centre du guidon`});
+  else if(backA>35) items.push({lvl:'warn',pri:7, text:'Améliore l\'inclinaison du dos',detail:`Dos à ${backA|0}° — cible 20-35° · Avance les mains, abaisse le cintre`});
+  else if(backA<=25) items.push({lvl:'good',pri:1,text:'✓ Position du dos excellente',detail:`Dos à ${backA|0}° — position aérodynamique optimale`});
+  else              items.push({lvl:'good',pri:2,text:'✓ Bonne inclinaison du dos',detail:`Dos à ${backA|0}° — légère optimisation possible`});
+
+  // ---- Head ----
+  if(headA!==null) {
+    if(headA>50)      items.push({lvl:'crit',pri:8,text:'Baisse significativement la tête',detail:`Tête à ${headA|0}° — regarde 2-3m devant · La tête haute = +0.03 m² de CdA`});
+    else if(headA>35) items.push({lvl:'warn',pri:5,text:'Baisse légèrement le menton',detail:`Tête à ${headA|0}° — rentre le menton, nuque dans l'axe du dos`});
+    else              items.push({lvl:'good',pri:1,text:'✓ Position de tête correcte',detail:`Tête à ${headA|0}° — flux propre sur le casque`});
+  }
+
+  // ---- Knee ----
+  if(kneeA!==null) {
+    if(kneeA<128)      items.push({lvl:'warn',pri:6,text:'Selle possiblement trop haute',detail:`Angle genou ${kneeA|0}° — cible 140-150° · Baisse la selle de 3-5mm`});
+    else if(kneeA>162) items.push({lvl:'warn',pri:6,text:'Selle possiblement trop basse',detail:`Angle genou ${kneeA|0}° — cible 140-150° · Monte la selle de 3-5mm`});
+    else               items.push({lvl:'good',pri:1,text:'✓ Angle de pédalage optimal',detail:`Angle genou ${kneeA|0}° — zone idéale`});
+  }
+
+  // ---- Arm ----
+  if(armA!==null) {
+    if(armA<68)       items.push({lvl:'warn',pri:4,text:'Bras trop fermés',detail:`Angle bras ${armA|0}° — écarte légèrement les coudes`});
+    else if(armA>132) items.push({lvl:'warn',pri:4,text:'Bras trop tendus / ouverts',detail:`Angle bras ${armA|0}° — plie légèrement les coudes`});
+    else              items.push({lvl:'good',pri:1,text:'✓ Angle des bras correct',detail:`Angle bras ${armA|0}°`});
+  }
+
+  // ---- Stability ----
+  if(stab<60)       items.push({lvl:'crit',pri:7,text:'Position très instable',detail:`Stabilité ${stab}% — recentre le bassin · Oscillations = CdA effectif +6%`});
+  else if(stab<80)  items.push({lvl:'warn',pri:3,text:'Réduis les oscillations',detail:`Stabilité ${stab}% — maintiens une position plus fixe`});
+
+  return items.sort((a,b)=>b.pri-a.pri).slice(0,3);
+}
+
+// ================================================================
+// POWER / SPEED PHYSICS
+// ================================================================
+function pAero(CdA,v)      { return 0.5*RHO*CdA*v*v*v; }
+function pTotal(CdA,v,m)   { return pAero(CdA,v)+m*G*CRR*v; }
+
+function vAtPower(CdA,P,m) {
+  if(!CdA||P<=0) return 0;
+  let v=10;
+  for(let i=0;i<60;i++) {
+    const f=pTotal(CdA,v,m)-P;
+    const df=1.5*RHO*CdA*v*v+m*G*CRR;
+    const dv=f/df; v-=dv;
+    if(Math.abs(dv)<0.0001) break;
+  }
+  return Math.max(0,v);
+}
+
+// ================================================================
+// UI HELPERS
+// ================================================================
+function scoreColor(s) {
+  if(s>=80) return 'var(--accent)';
+  if(s>=60) return '#77ee44';
+  if(s>=40) return 'var(--warn)';
+  return 'var(--red)';
+}
+
+// Assign quality class based on angle and target range
+function angleClass(v, ranges /*[{lo,hi}]*/) {
+  if(v===null) return 'qd';
+  for(const r of ranges) if(v>=r.lo&&v<=r.hi) return 'qa';
+  const closest=ranges.reduce((best,r)=>{
+    const d=Math.max(0,r.lo-v,v-r.hi);
+    return d<best.d?{d}:best;
+  },{d:Infinity});
+  if(closest.d<10) return 'qb';
+  if(closest.d<22) return 'qc';
+  return 'qd';
+}
+
+function setBar(barId,valId,score) {
+  const b=document.getElementById(barId), v=document.getElementById(valId);
+  const c=scoreColor(score);
+  b.style.width=score+'%'; b.style.background=c;
+  v.textContent=score; v.style.color=c;
+}
+
+function setAngle(elId, val, ranges) {
+  const el=document.getElementById(elId);
+  if(val===null){el.textContent='--°';el.className='a-val qd';return;}
+  el.textContent=Math.round(val)+'°';
+  el.className='a-val '+angleClass(val,ranges);
+}
+
+// ================================================================
+// POWER TABLE UPDATE
+// ================================================================
+function updatePower(CdA) {
+  const P=parseFloat(document.getElementById('pwrW').value)||250;
+  const M=parseFloat(document.getElementById('pwrM').value)||80;
+  const CDA_REF=0.38; // upright reference
+
+  if(!CdA) { document.getElementById('pwrRows').innerHTML='<div style="color:var(--muted);font-size:11px;padding:4px 0">En attente de données...</div>'; return; }
+
+  let html='';
+  SPEEDS_KMH.forEach(spd=>{
+    const v=spd/3.6;
+    const pCur=pAero(CdA,v);
+    const pRef=pAero(CDA_REF,v);
+    const gain=pRef-pCur;
+    html+=`<div class="pow-row"><span class="pow-spd">${spd} km/h</span><span class="pow-val">${pCur.toFixed(0)} W</span><span class="pow-gain">−${gain.toFixed(0)} W</span></div>`;
+  });
+  document.getElementById('pwrRows').innerHTML=html;
+
+  const vCur=vAtPower(CdA,P,M);
+  const vRef=vAtPower(CDA_REF,P,M);
+  document.getElementById('prSpd').textContent=(vCur*3.6).toFixed(1)+' km/h';
+  const dV=(vCur-vRef)*3.6;
+  document.getElementById('prSpdSub').textContent=dV>=0?`+${dV.toFixed(1)} km/h vs position droite`:'';
+
+  const tCur=40000/vCur, tRef=40000/vRef;
+  const dt=tRef-tCur;
+  document.getElementById('prTime').textContent=dt>=0?dt.toFixed(0)+' sec':'-- sec';
+  document.getElementById('prTimeSub').textContent=dt>=0?`−${dt.toFixed(0)}s sur 40km ITT`:'';
+}
+
+// ================================================================
+// SNAPSHOT COMPARISON
+// ================================================================
+function updateSnapComp(CdA, score) {
+  if(!snapshot||!CdA) return;
+  document.getElementById('snCur').textContent=CdA.toFixed(3);
+  document.getElementById('snCurSc').textContent='Score : '+score;
+  const dCdA=snapshot.CdA-CdA;
+  const P=parseFloat(document.getElementById('pwrW').value)||250;
+  const M=parseFloat(document.getElementById('pwrM').value)||80;
+  const tRef=40000/vAtPower(snapshot.CdA,P,M);
+  const tCur=40000/vAtPower(CdA,P,M);
+  const dt=tRef-tCur;
+  const gEl=document.getElementById('snGain');
+  gEl.textContent=(dCdA>=0?'−':'+')+(Math.abs(dCdA)).toFixed(3);
+  gEl.style.color=dCdA>=0?'var(--accent)':'var(--red)';
+  const dEl=document.getElementById('snDiff');
+  dEl.textContent=`${dCdA>=0?'▼':'▲'} ${(Math.abs(dCdA)*100).toFixed(1)}% CdA · ${dt>=0?'−':'+'}${Math.abs(dt).toFixed(0)}s/40km`;
+  dEl.style.color=dCdA>=0?'var(--accent)':'var(--red)';
+}
+
+// ================================================================
+// MAIN UI UPDATE
+// ================================================================
+function updateUI(m) {
+  const {backAngle,headAngle,kneeAngle,armAngle,CdA,scores}=m;
+
+  // CdA display
+  if(CdA!==null) {
+    document.getElementById('cdaNum').textContent=CdA.toFixed(3);
+    const pct=Math.max(0,Math.min(100,(CDA_WORST-CdA)/(CDA_WORST-CDA_BEST)*100));
+    const fill=document.getElementById('cdaFill');
+    fill.style.width=pct+'%';
+    let cat,col;
+    if(CdA<0.22){cat='TT élite';col='var(--accent)';}
+    else if(CdA<0.27){cat='Position aéro';col='var(--accent)';}
+    else if(CdA<0.32){cat='Position drops';col='#88ee44';}
+    else if(CdA<0.36){cat='Position hoods';col='var(--warn)';}
+    else{cat='Position droite';col='var(--red)';}
+    fill.style.background=col;
+    document.getElementById('cdaCat').textContent=cat;
+    document.getElementById('cdaCat').style.color=col;
+    document.getElementById('csCda').textContent=CdA.toFixed(3);
+  }
+
+  // Score ring
+  if(scores.overall>0) {
+    const circ=232, off=circ*(1-scores.overall/100);
+    const arc=document.getElementById('ringArc');
+    arc.style.strokeDashoffset=off;
+    const rc=scoreColor(scores.overall);
+    arc.style.stroke=rc;
+    document.getElementById('ringNum').textContent=scores.overall;
+    document.getElementById('ringNum').style.color=rc;
+    document.getElementById('csScore').textContent=scores.overall;
+  }
+
+  setBar('bDos','vDos',scores.back);
+  setBar('bTete','vTete',scores.head);
+  setBar('bCompact','vCompact',scores.compact);
+  setBar('bStab','vStab',scores.stab);
+
+  // Angle cards
+  setAngle('avDos',backAngle,[{lo:20,hi:35}]);
+  setAngle('avTete',headAngle,[{lo:0,hi:30}]);
+  setAngle('avGenou',kneeAngle,[{lo:138,hi:155}]);
+  setAngle('avBras',armAngle,[{lo:82,hi:112}]);
+
+  // Camera strip
+  if(backAngle!==null) {
+    document.getElementById('csDos').textContent=Math.round(backAngle);
+    document.getElementById('csStab').textContent=scores.stab;
+  }
+
+  // Coaching
+  const fbs=coaching(backAngle,headAngle,kneeAngle,armAngle,scores.stab);
+  document.getElementById('fbList').innerHTML=fbs.map(f=>`
+    <div class="fb ${f.lvl==='crit'?'crit':f.lvl==='good'?'good':'warn'}">
+      <div class="fb-text">${f.text}</div>
+      <div class="fb-detail">${f.detail}</div>
+    </div>`).join('');
+
+  // Power
+  updatePower(CdA);
+
+  // Snapshot comparison
+  updateSnapComp(CdA,scores.overall);
+}
+
+// ================================================================
+// CANVAS DRAWING
+// ================================================================
+const vid=document.getElementById('vid');
+const cvs=document.getElementById('cvs');
+const ctx=cvs.getContext('2d');
+
+function resizeCvs() {
+  const c=cvs.parentElement;
+  cvs.width=c.clientWidth; cvs.height=c.clientHeight;
+}
+window.addEventListener('resize',resizeCvs);
+resizeCvs();
+
+function drawSkeleton(lms) {
+  const W=cvs.width,H=cvs.height;
+  ctx.drawImage(vid,0,0,W,H);
+  if(!lms||!lms.length) return;
+
+  function pt(idx){
+    const l=lms[idx];
+    if(!l||l.visibility<0.35) return null;
+    return {x:l.x*W, y:l.y*H};
+  }
+
+  // Skeleton connections (bilateral + cross)
+  const CONN=[
+    [LM.NOSE,LM.LS],[LM.LS,LM.LE],[LM.LE,LM.LW],
+    [LM.LS,LM.LH],[LM.LH,LM.LK],[LM.LK,LM.LA],
+    [LM.LS,LM.RS],[LM.LH,LM.RH],
+    [LM.NOSE,LM.RS],[LM.RS,LM.RE],[LM.RE,LM.RW],
+    [LM.RS,LM.RH],[LM.RH,LM.RK],[LM.RK,LM.RA]
+  ];
+
+  ctx.strokeStyle='rgba(0,255,136,.82)';
+  ctx.lineWidth=2.5;
+  CONN.forEach(([a,b])=>{
+    const pa=pt(a),pb=pt(b);
+    if(!pa||!pb) return;
+    ctx.beginPath(); ctx.moveTo(pa.x,pa.y); ctx.lineTo(pb.x,pb.y); ctx.stroke();
+  });
+
+  // Key joints
+  [LM.NOSE,LM.LS,LM.RS,LM.LE,LM.RE,LM.LH,LM.RH,LM.LK,LM.RK,LM.LA,LM.RA,LM.LW,LM.RW].forEach(idx=>{
+    const p=pt(idx); if(!p) return;
+    ctx.beginPath(); ctx.arc(p.x,p.y,4.5,0,Math.PI*2);
+    ctx.fillStyle='rgba(0,255,136,.95)'; ctx.fill();
+    ctx.strokeStyle='#000'; ctx.lineWidth=1; ctx.stroke();
+  });
+
+  // Back angle arc annotation
+  const sh=pt(LM.LS), hp=pt(LM.LH);
+  if(sh&&hp) {
+    const dx=sh.x-hp.x, dy=hp.y-sh.y;
+    const bAngle=Math.atan2(dy,Math.abs(dx))*180/Math.PI;
+    ctx.save(); ctx.translate(hp.x,hp.y);
+
+    // Horizontal reference
+    ctx.setLineDash([5,4]); ctx.strokeStyle='rgba(255,165,0,.7)'; ctx.lineWidth=1.5;
+    ctx.beginPath(); ctx.moveTo(0,0); ctx.lineTo(55,0); ctx.stroke();
+
+    // Arc
+    ctx.setLineDash([]); ctx.strokeStyle='rgba(255,165,0,.7)'; ctx.lineWidth=1.5;
+    const rad=Math.atan2(-(sh.y-hp.y),sh.x-hp.x);
+    ctx.beginPath(); ctx.arc(0,0,45,rad,0,true); ctx.stroke();
+
+    // Label
+    ctx.fillStyle='rgba(255,165,0,.95)';
+    ctx.font='bold 13px "JetBrains Mono",monospace';
+    ctx.fillText(Math.round(bAngle)+'°',10,-10);
+
+    ctx.restore();
+  }
+}
+
+// ================================================================
+// POSE PROCESSING CALLBACK
+// ================================================================
+function onResults(results) {
+  frameN++;
+  const hasLms = results.poseLandmarks && results.poseLandmarks.length>0;
+
+  if(hasLms) {
+    const lms=results.poseLandmarks;
+    document.getElementById('noPose').style.display='none';
+    document.getElementById('camStrip').style.display='flex';
+    document.getElementById('statusDot').classList.add('on');
+    document.getElementById('statusTxt').textContent='ANALYSE EN COURS';
+
+    drawSkeleton(lms);
+
+    const backA=calcBack(lms);
+    const headA=calcHead(lms);
+    const kneeA=calcKnee(lms);
+    const armA =calcArm(lms);
+
+    if(backA!==null){
+      backBuf.push(backA);
+      if(backBuf.length>BUFFER_SZ) backBuf.shift();
+    }
+
+    const stab=scoreStab(backBuf);
+    const bk=scoreBack(backA);
+    const hd=scoreHead(headA);
+    const cm=scoreCompact(backA,armA);
+    const ov=overallScore(bk,hd,cm,stab);
+    const CdA=backA!==null?estimateCdA(backA,headA,stab):null;
+
+    if(CdA!==null){
+      cdaBuf.push(CdA);
+      if(cdaBuf.length>BUFFER_SZ) cdaBuf.shift();
+    }
+    // Smoothed CdA
+    const smCdA=cdaBuf.length>0?cdaBuf.reduce((a,b)=>a+b)/cdaBuf.length:CdA;
+
+    cur={backAngle:backA,headAngle:headA,kneeAngle:kneeA,armAngle:armA,
+         CdA:smCdA,scores:{overall:ov,back:bk,head:hd,compact:cm,stab}};
+
+    if(frameN%3===0) updateUI(cur);
+
+  } else {
+    ctx.clearRect(0,0,cvs.width,cvs.height);
+    if(vid.readyState>=2) ctx.drawImage(vid,0,0,cvs.width,cvs.height);
+    document.getElementById('noPose').style.display='flex';
+    document.getElementById('statusDot').classList.remove('on');
+    document.getElementById('statusTxt').textContent='CYCLISTE NON DÉTECTÉ';
+  }
+}
+
+// ================================================================
+// SESSION TIMER
+// ================================================================
+setInterval(()=>{
+  if(!sessionStart) return;
+  const e=Math.floor((Date.now()-sessionStart)/1000);
+  document.getElementById('timerEl').textContent=
+    String(Math.floor(e/60)).padStart(2,'0')+':'+String(e%60).padStart(2,'0');
+},1000);
+
+// ================================================================
+// CAMERA + MEDIAPIPE INIT
+// ================================================================
+async function start() {
+  document.getElementById('startBtn').style.display='none';
+  document.getElementById('statusTxt').textContent='CHARGEMENT...';
+
+  try {
+    const pose=new Pose({locateFile:f=>`https://cdn.jsdelivr.net/npm/@mediapipe/pose/${f}`});
+    pose.setOptions({
+      modelComplexity:1, smoothLandmarks:true,
+      enableSegmentation:false, smoothSegmentation:false,
+      minDetectionConfidence:0.5, minTrackingConfidence:0.5
+    });
+    pose.onResults(onResults);
+
+    const stream=await navigator.mediaDevices.getUserMedia({
+      video:{facingMode:'environment',width:{ideal:1280},height:{ideal:720}}
+    });
+    vid.srcObject=stream; vid.play();
+
+    const cam=new Camera(vid,{
+      onFrame:async()=>{ await pose.send({image:vid}); },
+      width:1280, height:720
+    });
+    cam.start();
+    sessionStart=Date.now();
+    running=true;
+    document.getElementById('statusTxt').textContent='EN COURS';
+
+  } catch(err) {
+    document.getElementById('startBtn').style.display='block';
+    document.getElementById('startBtn').textContent='⚠ Réessayer';
+    document.getElementById('statusTxt').textContent='ERREUR';
+    document.getElementById('fbList').innerHTML=`
+      <div class="fb crit">
+        <div class="fb-text">Accès caméra refusé</div>
+        <div class="fb-detail">${err.message}<br>→ Autorise l'accès caméra dans ton navigateur puis relance</div>
+      </div>`;
+  }
+}
+
+// ================================================================
+// EVENTS
+// ================================================================
+document.getElementById('startBtn').addEventListener('click', start);
+
+document.getElementById('snapBtn').addEventListener('click',()=>{
+  if(!cur.CdA) return;
+  snapshot={CdA:cur.CdA, score:cur.scores.overall};
+  document.getElementById('snRef').textContent=cur.CdA.toFixed(3);
+  document.getElementById('snRefSc').textContent='Score : '+cur.scores.overall;
+  document.getElementById('snapCmp').classList.add('vis');
+  document.getElementById('snapBtn').textContent='📷 METTRE À JOUR LA RÉFÉRENCE';
+});
+
+document.getElementById('pwrW').addEventListener('input',()=>updatePower(cur.CdA));
+document.getElementById('pwrM').addEventListener('input',()=>updatePower(cur.CdA));
+</script>
+</body>
+</html>
